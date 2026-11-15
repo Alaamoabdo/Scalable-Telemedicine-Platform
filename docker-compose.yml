@@ -28,5 +28,16 @@ services:
       db:
         condition: service_healthy
 
+  frontend:
+    build: ./frontend
+
+  nginx:
+    build: ./nginx
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+      - frontend
+
 volumes:
   pgdata:

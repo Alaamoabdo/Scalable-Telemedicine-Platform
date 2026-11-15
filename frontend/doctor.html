@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>لوحة الدكتور</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="container">
+  <div class="topbar">
+    <h1>أهلاً دكتور <span id="who"></span></h1>
+    <button class="danger" onclick="logout()">خروج</button>
+  </div>
+
+  <div class="card">
+    <h2>بياناتي</h2>
+    <label>التخصص</label>
+    <input id="specialty">
+    <label>نبذة عنك</label>
+    <textarea id="bio" placeholder="خبرتك، شهاداتك..."></textarea>
+    <button onclick="saveProfile()">حفظ</button><span id="profile-msg" class="ok"></span>
+  </div>
+
+  <div class="card">
+    <h2>إضافة موعد متاح</h2>
+    <input id="slot" type="datetime-local">
+    <button onclick="addSlot()">إضافة الموعد</button>
+  </div>
+
+  <div class="card">
+    <h2>مواعيدي</h2>
+    <table>
+      <thead><tr><th>الموعد</th><th>الحالة</th><th>المريض</th><th></th></tr></thead>
+      <tbody id="mine"></tbody>
+    </table>
+  </div>
+
+  <!-- بيظهر لما الدكتور يختار مريض -->
+  <div class="card" id="rec-card" style="display:none">
+    <h2 id="rec-title"></h2>
+    <div id="rec-list"></div>
+    <label>إضافة ملاحظة جديدة</label>
+    <textarea id="rec-notes" placeholder="التشخيص، العلاج، التوصيات..."></textarea>
+    <button onclick="addRecord()">حفظ في السجل</button>
+  </div>
+</div>
+
+<script src="app.js"></script>
+<script>
+  requireRole("doctor");
+  const $ = id => document.getElementById(id);
+  $("who").textContent = localStorage.getItem("name");
+  let currentPatient = null;
+
+  // بيجيب بيانات الدكتور المحفوظة ويملا بيها الخانات
+  async function loadProfile() {
+    const p = await api("/doctor/profile");
+    $("specialty").value = p.specialty;
+    $("bio").value = p.bio;
+  }
+
+  async function saveProfile() {
+    try {
+      await api("/doctor/profile", "PUT", { specialty: $("specialty").value, bio: $("bio").value });
+      $("profile-msg").textContent = "✓ تم الحفظ";
+      setTimeout(() => $("profile-msg").textContent = "", 2500);
+    } catch (e) { alert(e.message); }
+  }
+
+  async function addSlot() {
+    if (!$("slot").value) { alert("اختار تاريخ ووقت"); return; }
+    try {
+      await api("/doctor/slots", "POST", { times: [$("slot").value] });
+      $("slot").value = "";
+      loadMine();
+    } catch (e) { alert(e.message); }
+  }
+
+  async function loadMine() {
+    const list = await api("/appointments");
+    $("mine").innerHTML = list.map(a => `
+      <tr>
+        <td>${fmt(a.start_time)}</td>
+        <td>${badge(a.status)}</td>
+        <td>${a.patient_id ? esc(a.patient_name) : "-"}</td>
+        <td>${a.status === "booked"
+          ? `<button class="light" data-pid="${a.patient_id}" data-name="${esc(a.patient_name)}" onclick="openRecords(this)">السجل الطبي</button>`
+          : ""}</td>
+      </tr>`).join("") || "<tr><td colspan='4' class='muted'>لا توجد مواعيد</td></tr>";
+  }
+
+  // فتح سجل المريض: عرض السجلات القديمة + إضافة جديد
+  async function openRecords(btn) {
+    currentPatient = btn.dataset.pid;
+    $("rec-title").textContent = "السجل الطبي للمريض: " + btn.dataset.name;
+    $("rec-card").style.display = "block";
+    await loadRecords();
+    $("rec-card").scrollIntoView({ behavior: "smooth" });
+  }
+
+  async function loadRecords() {
+    try {
+      const list = await api("/records/" + currentPatient);
+      $("rec-list").innerHTML = list.map(r => `
+        <div class="note">
+          <b>${esc(r.doctor_name)}</b> <small>${fmt(r.created_at)}</small><br>${esc(r.notes)}
+        </div>`).join("") || "<p class='muted'>لا توجد سجلات سابقة</p>";
+    } catch (e) { $("rec-list").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+  }
+
+  async function addRecord() {
+    const notes = $("rec-notes").value.trim();
+    if (!notes) { alert("اكتب الملاحظة الأول"); return; }
+    try {
+      await api("/records", "POST", { patient_id: Number(currentPatient), notes });
+      $("rec-notes").value = "";
+      loadRecords();
+    } catch (e) { alert(e.message); }
+  }
+
+  loadProfile();
+  loadMine();
+</script>
+</body>
+</html>

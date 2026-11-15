@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>منصة الاستشارات الطبية</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="container narrow">
+  <h1 class="brand">منصة الاستشارات الطبية</h1>
+  <p class="sub">احجز موعدك مع الدكتور أونلاين</p>
+
+  <div class="card">
+    <div class="tabs">
+      <button id="tab-login" class="tab active" onclick="show('login')">تسجيل الدخول</button>
+      <button id="tab-reg" class="tab" onclick="show('reg')">حساب جديد</button>
+    </div>
+
+    <!-- تسجيل الدخول -->
+    <div id="login-box">
+      <label>الإيميل</label>
+      <input id="l-email" type="email" placeholder="example@mail.com">
+      <label>الباسورد</label>
+      <input id="l-pass" type="password">
+      <button class="full" onclick="doLogin()">دخول</button>
+    </div>
+
+    <!-- حساب جديد -->
+    <div id="reg-box" style="display:none">
+      <label>أنا</label>
+      <select id="r-role" onchange="toggleSpec()">
+        <option value="patient">مريض</option>
+        <option value="doctor">دكتور</option>
+      </select>
+      <label>الاسم</label>
+      <input id="r-name">
+      <label>الإيميل</label>
+      <input id="r-email" type="email">
+      <label>الباسورد</label>
+      <input id="r-pass" type="password">
+      <div id="spec-box" style="display:none">
+        <label>التخصص</label>
+        <input id="r-spec" placeholder="مثلاً: باطنة، أطفال، جلدية">
+      </div>
+      <button class="full" onclick="doRegister()">إنشاء الحساب</button>
+    </div>
+
+    <p id="msg" class="err"></p>
+  </div>
+</div>
+
+<script src="app.js"></script>
+<script>
+  localStorage.clear(); // فتح صفحة الدخول = تسجيل خروج
+  const $ = id => document.getElementById(id);
+
+  function show(which) {
+    $("login-box").style.display = which === "login" ? "block" : "none";
+    $("reg-box").style.display = which === "reg" ? "block" : "none";
+    $("tab-login").classList.toggle("active", which === "login");
+    $("tab-reg").classList.toggle("active", which === "reg");
+    $("msg").textContent = "";
+  }
+
+  function toggleSpec() {
+    $("spec-box").style.display = $("r-role").value === "doctor" ? "block" : "none";
+  }
+
+  async function loginWith(email, password) {
+    const d = await api("/login", "POST", { email, password });
+    localStorage.setItem("token", d.token);
+    localStorage.setItem("role", d.role);
+    localStorage.setItem("name", d.name);
+    location.href = d.role === "doctor" ? "doctor.html" : "patient.html";
+  }
+
+  async function doLogin() {
+    try { await loginWith($("l-email").value, $("l-pass").value); }
+    catch (e) { $("msg").textContent = e.message; }
+  }
+
+  // بعد إنشاء الحساب بيدخل على طول من غير ما يسجل دخول تاني
+  async function doRegister() {
+    try {
+      await api("/register", "POST", {
+        name: $("r-name").value, email: $("r-email").value, password: $("r-pass").value,
+        role: $("r-role").value, specialty: $("r-spec").value,
+      });
+      await loginWith($("r-email").value, $("r-pass").value);
+    } catch (e) { $("msg").textContent = e.message; }
+  }
+</script>
+</body>
+</html>

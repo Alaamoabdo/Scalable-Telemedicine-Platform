@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>لوحة المريض</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="container">
+  <div class="topbar">
+    <h1>أهلاً <span id="who"></span></h1>
+    <button class="danger" onclick="logout()">خروج</button>
+  </div>
+
+  <div class="card">
+    <h2>الدكاترة المتاحين</h2>
+    <div id="doctors"></div>
+  </div>
+
+  <div class="card">
+    <h2>حجوزاتي</h2>
+    <table>
+      <thead><tr><th>الدكتور</th><th>الموعد</th><th>الحالة</th></tr></thead>
+      <tbody id="mine"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>سجلي الطبي</h2>
+    <div id="records"></div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+<script>
+  requireRole("patient");
+  const $ = id => document.getElementById(id);
+  $("who").textContent = localStorage.getItem("name");
+
+  async function loadDoctors() {
+    const list = await api("/doctors");
+    $("doctors").innerHTML = list.map(d => `
+      <div class="card inner">
+        <b>${esc(d.name)}</b> — <span class="muted">${esc(d.specialty)}</span>
+        <p>${esc(d.bio)}</p>
+        <button class="light" onclick="showSlots(${d.id})">المواعيد المتاحة</button>
+        <div id="slots-${d.id}"></div>
+      </div>`).join("") || "<p class='muted'>لا يوجد دكاترة بعد</p>";
+  }
+
+  async function showSlots(id) {
+    const slots = await api(`/doctors/${id}/slots`);
+    $("slots-" + id).innerHTML = slots
+      .map(s => `<button class="slot" onclick="book(${s.id})">${fmt(s.start_time)}</button>`)
+      .join("") || "<p class='muted'>لا توجد مواعيد متاحة</p>";
+  }
+
+  async function book(id) {
+    if (!confirm("تأكيد حجز الموعد؟")) return;
+    try {
+      await api(`/appointments/${id}/book`, "POST");
+      alert("تم الحجز");
+      loadAll();
+    } catch (e) { alert(e.message); }
+  }
+
+  async function loadMine() {
+    const list = await api("/appointments");
+    $("mine").innerHTML = list.map(a => `
+      <tr>
+        <td>${esc(a.doctor_name)}</td>
+        <td>${fmt(a.start_time)}</td>
+        <td>${badge(a.status)}</td>
+      </tr>`).join("") || "<tr><td colspan='3' class='muted'>لا توجد حجوزات</td></tr>";
+  }
+
+  async function loadRecords() {
+    const list = await api("/records/" + userId());
+    $("records").innerHTML = list.map(r => `
+      <div class="note">
+        <b>${esc(r.doctor_name)}</b> <small>${fmt(r.created_at)}</small><br>${esc(r.notes)}
+      </div>`).join("") || "<p class='muted'>لا توجد سجلات</p>";
+  }
+
+  async function loadAll() {
+    await Promise.all([loadDoctors(), loadMine(), loadRecords()]);
+  }
+  loadAll();
+</script>
+</body>
+</html>

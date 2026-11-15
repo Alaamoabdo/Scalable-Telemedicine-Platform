@@ -15,6 +15,7 @@ from prometheus_flask_exporter import PrometheusMetrics
 #    (عشان مفيش باسوردات مكتوبة في الكود)
 # =====================================================
 app = Flask(__name__)
+app.json.ensure_ascii = False  # عشان الرد العربي يظهر عربي مش أكواد
 
 DB_USER = os.getenv("DB_USER", "telemed")
 DB_PASSWORD = os.getenv("DB_PASSWORD", "telemed")
@@ -23,7 +24,7 @@ DB_PORT = os.getenv("DB_PORT", "5432")
 DB_NAME = os.getenv("DB_NAME", "telemedicine")
 
 app.config["SQLALCHEMY_DATABASE_URI"] = (
-        f"postgresql+psycopg2://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
+    f"postgresql+psycopg2://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
 )
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 SECRET_KEY = os.getenv("SECRET_KEY", "dev-secret-change-me")
@@ -62,11 +63,14 @@ class Appointment(db.Model):
     start_time = db.Column(db.DateTime, nullable=False)
     status = db.Column(db.String(10), default="available")  # available أو booked
 
-    def to_dict(self):
+    def to_dict(self, names=None):
+        names = names or {}
         return {
             "id": self.id,
             "doctor_id": self.doctor_id,
+            "doctor_name": names.get(self.doctor_id, ""),
             "patient_id": self.patient_id,
+            "patient_name": names.get(self.patient_id, ""),
             "start_time": self.start_time.isoformat(),
             "status": self.status,
         }
@@ -80,14 +84,25 @@ class PatientRecord(db.Model):
     notes = db.Column(db.Text, nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.datetime.utcnow)
 
-    def to_dict(self):
+    def to_dict(self, names=None):
+        names = names or {}
         return {
             "id": self.id,
             "patient_id": self.patient_id,
+            "patient_name": names.get(self.patient_id, ""),
             "doctor_id": self.doctor_id,
+            "doctor_name": names.get(self.doctor_id, ""),
             "notes": self.notes,
             "created_at": self.created_at.isoformat(),
         }
+
+
+def names_for(ids):
+    """بيرجع قاموس {id: الاسم} للمستخدمين اللي محتاجينهم"""
+    ids = {i for i in ids if i}
+    if not ids:
+        return {}
+    return {u.id: u.name for u in User.query.filter(User.id.in_(ids)).all()}
 
 
 # =====================================================
@@ -129,6 +144,15 @@ def parse_time(value):
     return datetime.datetime.fromisoformat(value)
 
 
+def get_or_create_profile(user_id):
+    profile = DoctorProfile.query.filter_by(user_id=user_id).first()
+    if not profile:
+        profile = DoctorProfile(user_id=user_id)
+        db.session.add(profile)
+        db.session.flush()
+    return profile
+
+
 # =====================================================
 # 4) الـ Endpoints
 # =====================================================
@@ -146,6 +170,8 @@ def register():
             return jsonify(error=f"الحقل {field} مطلوب"), 400
     if data["role"] not in ("doctor", "patient"):
         return jsonify(error="role لازم يكون doctor أو patient"), 400
+    if data["role"] == "doctor" and not (data.get("specialty") or "").strip():
+        return jsonify(error="التخصص مطلوب للدكتور"), 400
     if User.query.filter_by(email=data["email"]).first():
         return jsonify(error="الإيميل مسجل قبل كده"), 409
 
@@ -161,7 +187,7 @@ def register():
     if user.role == "doctor":
         db.session.add(DoctorProfile(
             user_id=user.id,
-            specialty=data.get("specialty", ""),
+            specialty=data.get("specialty", "").strip(),
             bio=data.get("bio", ""),
         ))
     db.session.commit()
@@ -178,11 +204,20 @@ def login():
 
 
 # ---------- خاص بالدكتور ----------
+@app.get("/api/doctor/profile")
+@login_required(role="doctor")
+def get_profile():
+    """بيرجع بيانات الدكتور المحفوظة (عشان الصفحة تعرضها)"""
+    profile = get_or_create_profile(g.user_id)
+    db.session.commit()
+    return jsonify(specialty=profile.specialty or "", bio=profile.bio or "")
+
+
 @app.put("/api/doctor/profile")
 @login_required(role="doctor")
 def update_profile():
     data = request.get_json(silent=True) or {}
-    profile = DoctorProfile.query.filter_by(user_id=g.user_id).first()
+    profile = get_or_create_profile(g.user_id)
     profile.specialty = data.get("specialty", profile.specialty)
     profile.bio = data.get("bio", profile.bio)
     db.session.commit()
@@ -211,7 +246,7 @@ def add_slots():
 def add_record():
     """الدكتور بيكتب سجل طبي، بشرط يكون عنده موعد محجوز مع المريض ده"""
     data = request.get_json(silent=True) or {}
-    patient_id, notes = data.get("patient_id"), data.get("notes")
+    patient_id, notes = data.get("patient_id"), (data.get("notes") or "").strip()
     if not patient_id or not notes:
         return jsonify(error="patient_id و notes مطلوبين"), 400
     has_appt = Appointment.query.filter_by(
@@ -221,7 +256,7 @@ def add_record():
     record = PatientRecord(patient_id=patient_id, doctor_id=g.user_id, notes=notes)
     db.session.add(record)
     db.session.commit()
-    return jsonify(record.to_dict()), 201
+    return jsonify(record.to_dict(names_for([patient_id, g.user_id]))), 201
 
 
 # ---------- خاص بالمريض ----------
@@ -269,10 +304,11 @@ def book(appt_id):
 @app.get("/api/appointments")
 @login_required()
 def my_appointments():
-    """مواعيدي أنا: لو دكتور بيشوف مواعيده، ولو مريض بيشوف حجوزاته"""
+    """مواعيدي أنا: لو دكتور بيشوف مواعيده، ولو مريض بيشوف حجوزاته (مع الأسماء)"""
     column = Appointment.doctor_id if g.role == "doctor" else Appointment.patient_id
     appts = Appointment.query.filter(column == g.user_id).order_by(Appointment.start_time).all()
-    return jsonify([a.to_dict() for a in appts])
+    names = names_for([a.doctor_id for a in appts] + [a.patient_id for a in appts])
+    return jsonify([a.to_dict(names) for a in appts])
 
 
 @app.get("/api/records/<int:patient_id>")
@@ -290,7 +326,8 @@ def get_records(patient_id):
             return jsonify(error="غير مسموح"), 403
     records = PatientRecord.query.filter_by(patient_id=patient_id).order_by(
         PatientRecord.created_at.desc()).all()
-    return jsonify([r.to_dict() for r in records])
+    names = names_for([patient_id] + [r.doctor_id for r in records])
+    return jsonify([r.to_dict(names) for r in records])
 
 
 # =====================================================
