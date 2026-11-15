@@ -1,0 +1,50 @@
+@base = http://localhost:5000
+
+### 1) تسجيل دكتور
+POST {{base}}/api/register
+Content-Type: application/json
+
+{"name":"د. أحمد","email":"doc@test.com","password":"1234","role":"doctor","specialty":"باطنة"}
+
+### 2) تسجيل مريض
+POST {{base}}/api/register
+Content-Type: application/json
+
+{"name":"محمد","email":"pat@test.com","password":"1234","role":"patient"}
+
+### 3) لوجين الدكتور
+# @name loginDoctor
+POST {{base}}/api/login
+Content-Type: application/json
+
+{"email":"doc@test.com","password":"1234"}
+
+### 4) الدكتور يضيف مواعيد
+POST {{base}}/api/doctor/slots
+Authorization: Bearer {{loginDoctor.response.body.token}}
+Content-Type: application/json
+
+{"times":["2026-11-20T17:00","2026-11-20T17:30"]}
+
+### 5) لوجين المريض
+# @name loginPatient
+POST {{base}}/api/login
+Content-Type: application/json
+
+{"email":"pat@test.com","password":"1234"}
+
+### 6) المريض يشوف الدكاترة
+GET {{base}}/api/doctors
+Authorization: Bearer {{loginPatient.response.body.token}}
+
+### 7) المريض يشوف مواعيد الدكتور 1
+GET {{base}}/api/doctors/1/slots
+Authorization: Bearer {{loginPatient.response.body.token}}
+
+### 8) المريض يحجز الموعد 1
+POST {{base}}/api/appointments/1/book
+Authorization: Bearer {{loginPatient.response.body.token}}
+
+### 9) اختبار أمان: الدكتور يحاول يحجز (لازم 403)
+POST {{base}}/api/appointments/2/book
+Authorization: Bearer {{loginDoctor.response.body.token}}
