@@ -1,0 +1,19 @@
+global:
+  scrape_interval: 5s      # بيسحب الـ metrics كل 5 ثواني
+
+scrape_configs:
+  # Prometheus بيراقب نفسه
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # الـ Flask backend (endpoint اسمه /metrics بيطلعه prometheus-flask-exporter)
+  - job_name: backend
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["backend:5000"]
+
+  # cAdvisor: metrics الـ containers (CPU, memory, network)
+  - job_name: cadvisor
+    static_configs:
+      - targets: ["cadvisor:8080"]
