@@ -6,6 +6,7 @@ from functools import wraps
 import jwt
 from flask import Flask, request, jsonify, g
 from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from werkzeug.security import generate_password_hash, check_password_hash
 from prometheus_flask_exporter import PrometheusMetrics
@@ -355,10 +356,23 @@ def get_records(patient_id):
 # 5) إنشاء الجداول عند التشغيل (مع إعادة المحاولة لحد ما الداتابيز تجهز)
 # =====================================================
 def init_db(retries=10):
+    """بيعمل الجداول. في Kubernetes ممكن كذا نسخة من الـ backend تشتغل مع بعض،
+    فبنستخدم advisory lock في Postgres عشان نسخة واحدة بس تعمل الجداول كل مرة."""
     for i in range(retries):
         try:
             with app.app_context():
-                db.create_all()
+                with db.engine.connect() as conn:
+                    is_pg = conn.dialect.name == "postgresql"
+                    if is_pg:
+                        conn.execute(text("SELECT pg_advisory_lock(727274)"))
+                    try:
+                        db.metadata.create_all(bind=conn)
+                        conn.commit()
+                    finally:
+                        conn.rollback()
+                        if is_pg:
+                            conn.execute(text("SELECT pg_advisory_unlock(727274)"))
+                            conn.commit()
             return
         except OperationalError:
             print(f"الداتابيز لسه مش جاهزة، محاولة {i + 1}/{retries}...")

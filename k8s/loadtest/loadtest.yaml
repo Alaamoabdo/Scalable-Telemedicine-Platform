@@ -1,0 +1,41 @@
+# مولّد حمل لاختبار الـ HPA. مش جزء من النشر العادي (مش في kustomization).
+# بيعمل تسجيل دخول غلط كذا مرة، وكل محاولة بتعمل hash للباسورد فبتستهلك CPU.
+#   تشغيل:  kubectl apply -f k8s/loadtest/loadtest.yaml
+#   إيقاف:  kubectl delete -f k8s/loadtest/loadtest.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: load-generator
+  namespace: telemedicine
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: load-generator
+  template:
+    metadata:
+      labels:
+        app: load-generator
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: load
+          image: curlimages/curl:8.10.1
+          command: ["sh", "-c"]
+          args:
+            - |
+              curl -s -o /dev/null -X POST http://backend:5000/api/register \
+                -H 'Content-Type: application/json' \
+                -d '{"name":"load","email":"load@test.com","password":"loadtest","role":"patient"}'
+              while true; do
+                curl -s -o /dev/null -X POST http://backend:5000/api/login \
+                  -H 'Content-Type: application/json' \
+                  -d '{"email":"load@test.com","password":"wrong"}'
+              done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 32Mi

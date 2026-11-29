@@ -1,0 +1,27 @@
+# kubectl apply -k k8s/   بينشر كل الملفات دي مع بعض
+# قسم images: بيخلّي الـ CI/CD يغيّر نسخة الـ image من غير ما يعدّل الملفات
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: telemedicine
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - postgres.yaml
+  - backend.yaml
+  - frontend.yaml
+  - video.yaml
+  - nginx.yaml
+  - hpa.yaml
+images:
+  - name: telemedicine-backend
+    newName: telemedicine-backend
+    newTag: latest
+  - name: telemedicine-frontend
+    newName: telemedicine-frontend
+    newTag: latest
+  - name: telemedicine-video
+    newName: telemedicine-video
+    newTag: latest
+  - name: telemedicine-nginx
+    newName: telemedicine-nginx
+    newTag: latest
