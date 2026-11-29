@@ -300,6 +300,27 @@ def book(appt_id):
     return jsonify(appt.to_dict())
 
 
+@app.get("/api/appointments/<int:appt_id>/video")
+@login_required()
+def video_ticket(appt_id):
+    """بيدّي المستخدم تذكرة دخول لغرفة فيديو الموعد (صالحة 30 دقيقة).
+    الدكتور أو المريض صاحب الموعد المحجوز بس هو اللي ياخدها."""
+    appt = db.session.get(Appointment, appt_id)
+    if not appt or appt.status != "booked" or g.user_id not in (appt.doctor_id, appt.patient_id):
+        return jsonify(error="غير مسموح بدخول المكالمة"), 403
+    user = db.session.get(User, g.user_id)
+    room = f"appt-{appt.id}"
+    token = jwt.encode({
+        "aud": "video",          # التذكرة دي تنفع لخدمة الفيديو بس
+        "room": room,
+        "user_id": user.id,
+        "name": user.name,
+        "role": g.role,
+        "exp": datetime.datetime.utcnow() + datetime.timedelta(minutes=30),
+    }, SECRET_KEY, algorithm="HS256")
+    return jsonify(token=token, room=room)
+
+
 # ---------- مشترك ----------
 @app.get("/api/appointments")
 @login_required()

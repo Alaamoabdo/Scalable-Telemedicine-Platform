@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>مكالمة فيديو</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .videos { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 700px) { .videos { grid-template-columns: 1fr; } }
+    .vbox { position: relative; }
+    video { width: 100%; aspect-ratio: 4 / 3; background: #111; border-radius: 8px; object-fit: cover; }
+    .tag { position: absolute; bottom: 8px; right: 8px; background: #000a; color: #fff; padding: 2px 10px; border-radius: 10px; font-size: .85rem; }
+    .controls { text-align: center; margin-top: 8px; }
+    #status { text-align: center; font-weight: bold; color: #0b7285; }
+    #warn { text-align: center; color: #8a6d00; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="topbar">
+    <h1>مكالمة فيديو</h1>
+    <button class="danger" onclick="endCall()">إنهاء المكالمة</button>
+  </div>
+
+  <div class="card">
+    <p id="status">جاري التجهيز...</p>
+    <p id="warn"></p>
+    <div class="videos">
+      <div class="vbox"><video id="remote" autoplay playsinline></video><span class="tag">الطرف الآخر</span></div>
+      <div class="vbox"><video id="local" autoplay playsinline muted></video><span class="tag">أنا</span></div>
+    </div>
+    <div class="controls">
+      <button id="btn-mic" class="light" onclick="toggle('audio')">كتم الميكروفون</button>
+      <button id="btn-cam" class="light" onclick="toggle('video')">إيقاف الكاميرا</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+<script>
+  const $ = id => document.getElementById(id);
+  const apptId = new URLSearchParams(location.search).get("appointment");
+  const ICE = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+  let pc = null, ws = null, localStream = null, remoteStream = null;
+  let chain = Promise.resolve(); // بيرتب معالجة الرسائل واحدة واحدة
+
+  function setStatus(t) { $("status").textContent = t; }
+  function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+  function home() { location.href = localStorage.getItem("role") === "doctor" ? "doctor.html" : "patient.html"; }
+
+  // كاميرا + ميكروفون، ولو الكاميرا مش متاحة يجرب ميكروفون بس، ولو مفيش يدخل مشاهدة فقط
+  async function getMedia() {
+    try { return await navigator.mediaDevices.getUserMedia({ video: true, audio: true }); }
+    catch (e) {
+      try { return await navigator.mediaDevices.getUserMedia({ audio: true }); }
+      catch (e2) { return null; }
+    }
+  }
+
+  function createPC() {
+    if (pc) pc.close();
+    remoteStream = new MediaStream();
+    $("remote").srcObject = remoteStream;
+    pc = new RTCPeerConnection(ICE);
+    if (localStream) {
+      localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+    } else {
+      pc.addTransceiver("video", { direction: "recvonly" });
+      pc.addTransceiver("audio", { direction: "recvonly" });
+    }
+    pc.ontrack = e => remoteStream.addTrack(e.track);
+    pc.onicecandidate = e => { if (e.candidate) send({ type: "candidate", candidate: e.candidate }); };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "connected") setStatus("متصل ✓");
+      if (pc.connectionState === "failed") setStatus("فشل الاتصال المباشر (قد تحتاج شبكة مختلفة)");
+    };
+  }
+
+  async function handle(m) {
+    if (m.type === "joined") {
+      setStatus(m.peers ? "جاري الاتصال..." : "في انتظار الطرف الآخر...");
+    } else if (m.type === "peer-joined") {
+      setStatus("جاري الاتصال بـ " + m.name + "...");
+      createPC();
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      send({ type: "offer", sdp: pc.localDescription });
+    } else if (m.type === "offer") {
+      await pc.setRemoteDescription(m.sdp);
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      send({ type: "answer", sdp: pc.localDescription });
+    } else if (m.type === "answer") {
+      await pc.setRemoteDescription(m.sdp);
+    } else if (m.type === "candidate") {
+      try { await pc.addIceCandidate(m.candidate); } catch (e) { /* تجاهل */ }
+    } else if (m.type === "peer-left") {
+      setStatus("الطرف الآخر غادر المكالمة");
+      createPC();
+    }
+  }
+
+  function toggle(kind) {
+    if (!localStream) return;
+    const tracks = localStream.getTracks().filter(t => t.kind === kind);
+    if (!tracks.length) return;
+    const on = !tracks[0].enabled;
+    tracks.forEach(t => t.enabled = on);
+    if (kind === "audio") $("btn-mic").textContent = on ? "كتم الميكروفون" : "تشغيل الميكروفون";
+    else $("btn-cam").textContent = on ? "إيقاف الكاميرا" : "تشغيل الكاميرا";
+  }
+
+  function endCall() {
+    if (ws) ws.close();
+    if (pc) pc.close();
+    if (localStream) localStream.getTracks().forEach(t => t.stop());
+    home();
+  }
+
+  async function start() {
+    if (!getToken()) { location.href = "index.html"; return; }
+    if (!apptId) { setStatus("رقم الموعد مفقود"); return; }
+
+    localStream = await getMedia();
+    $("local").srcObject = localStream;
+    if (!localStream) {
+      $("warn").textContent = "الكاميرا والميكروفون غير متاحين، هتدخل مشاهدة فقط. (الكاميرا بتشتغل على localhost أو HTTPS بس، وممكن تكون مستخدمة في متصفح تاني)";
+    }
+
+    let ticket;
+    try { ticket = await api(`/appointments/${apptId}/video`); }
+    catch (e) { setStatus(e.message); return; }
+
+    createPC();
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    ws = new WebSocket(`${proto}://${location.host}/video/ws?token=${encodeURIComponent(ticket.token)}`);
+    ws.onmessage = e => { chain = chain.then(() => handle(JSON.parse(e.data))).catch(console.error); };
+    ws.onclose = ev => {
+      if (ev.code === 4003) setStatus("الغرفة ممتلئة");
+      else if (ev.code === 4001) setStatus("التذكرة غير صالحة");
+      else setStatus("انتهت المكالمة");
+    };
+  }
+  start();
+</script>
+</body>
+</html>

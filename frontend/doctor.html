@@ -85,7 +85,7 @@
         <td>${badge(a.status)}</td>
         <td>${a.patient_id ? esc(a.patient_name) : "-"}</td>
         <td>${a.status === "booked"
-          ? `<button class="light" data-pid="${a.patient_id}" data-name="${esc(a.patient_name)}" onclick="openRecords(this)">السجل الطبي</button>`
+          ? `<button class="light" data-pid="${a.patient_id}" data-name="${esc(a.patient_name)}" onclick="openRecords(this)">السجل الطبي</button> <button class="light" onclick="location.href='video.html?appointment=${a.id}'">مكالمة فيديو</button>`
           : ""}</td>
       </tr>`).join("") || "<tr><td colspan='4' class='muted'>لا توجد مواعيد</td></tr>";
   }

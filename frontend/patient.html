@@ -21,7 +21,7 @@
   <div class="card">
     <h2>حجوزاتي</h2>
     <table>
-      <thead><tr><th>الدكتور</th><th>الموعد</th><th>الحالة</th></tr></thead>
+      <thead><tr><th>الدكتور</th><th>الموعد</th><th>الحالة</th><th></th></tr></thead>
       <tbody id="mine"></tbody>
     </table>
   </div>
@@ -72,7 +72,8 @@
         <td>${esc(a.doctor_name)}</td>
         <td>${fmt(a.start_time)}</td>
         <td>${badge(a.status)}</td>
-      </tr>`).join("") || "<tr><td colspan='3' class='muted'>لا توجد حجوزات</td></tr>";
+        <td><button class="light" onclick="location.href='video.html?appointment=${a.id}'">مكالمة فيديو</button></td>
+      </tr>`).join("") || "<tr><td colspan='4' class='muted'>لا توجد حجوزات</td></tr>";
   }
 
   async function loadRecords() {

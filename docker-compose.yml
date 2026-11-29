@@ -38,6 +38,12 @@ services:
     depends_on:
       - backend
       - frontend
+      - video
+
+  video:
+    build: ./video-service
+    environment:
+      SECRET_KEY: ${SECRET_KEY}
 
   # ---------- Monitoring ----------
   prometheus:
