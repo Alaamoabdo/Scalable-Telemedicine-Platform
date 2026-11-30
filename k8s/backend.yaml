@@ -4,7 +4,8 @@ kind: Deployment
 metadata:
   name: backend
 spec:
-  replicas: 2
+  # مفيش replicas هنا عمداً: الـ HPA (hpa.yaml) هو اللي بيتحكم في العدد (2 إلى 5)،
+  # ولو كتبناه كل deploy كان هيرجّع العدد لـ 2 حتى لو الحمل عالي.
   strategy:
     type: RollingUpdate
     rollingUpdate:
