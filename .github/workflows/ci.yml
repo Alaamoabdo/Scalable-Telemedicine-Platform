@@ -1,0 +1,156 @@
+# =====================================================================
+#  CI checks (GitHub Actions)
+#
+#  lint ─┐
+#  test-backend ─┤
+#  test-video ───┼─► build-images (4 Docker images, no push)
+#  validate ─────┘
+#
+#  - على push لـ main و Pull Request مستهدف لـ main: فحص واختبارات وبناء images للتحقق فقط
+# =====================================================================
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# إلغاء التشغيل القديم على نفس الـ PR عند وصول تحديث جديد.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # ------------------------------------------------------------------
+  # 1) Lint: أخطاء برمجية حقيقية (imports مش مستخدمة، متغيرات غير معرفة...)
+  # ------------------------------------------------------------------
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install ruff==0.17.6
+      - run: ruff check backend video-service scripts
+
+  # ------------------------------------------------------------------
+  # 2) اختبارات الـ backend على Postgres حقيقي (service container)
+  # ------------------------------------------------------------------
+  test-backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DB_HOST: localhost
+      DB_PORT: "5432"
+      DB_USER: test
+      DB_PASSWORD: test
+      DB_NAME: test
+      SECRET_KEY: ci-test-secret
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+      - run: pip install -r backend/requirements-dev.txt
+      - run: python -m pytest tests -v
+        working-directory: backend
+
+  # ------------------------------------------------------------------
+  # 3) اختبارات خدمة الفيديو (سيرفر حقيقي + WebSocket)
+  # ------------------------------------------------------------------
+  test-video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: video-service/requirements-dev.txt
+      - run: pip install -r video-service/requirements-dev.txt
+      - run: python -m pytest tests -v
+        working-directory: video-service
+
+  # ------------------------------------------------------------------
+  # 4) Validate: الواجهة + ملف الـ compose + manifests الـ Kubernetes
+  # ------------------------------------------------------------------
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Frontend syntax and references
+        run: python3 scripts/check_frontend.py
+
+      - name: docker-compose file is valid
+        run: docker compose --env-file .env.example config --quiet
+
+      - name: Install kustomize and kubeconform (pinned versions)
+        run: |
+          curl -sSfL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.4.3/kustomize_v5.4.3_linux_amd64.tar.gz" | tar xz
+          curl -sSfL "https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz" | tar xz
+          ./kustomize version
+          ./kubeconform -v
+
+      - name: Kubernetes manifests build and match the API schema
+        run: |
+          ./kustomize build k8s/ > rendered.yaml
+          ./kubeconform -strict -summary -kubernetes-version 1.31.0 rendered.yaml
+          ./kubeconform -strict -summary -kubernetes-version 1.31.0 k8s/addons/metrics-server.yaml k8s/loadtest/loadtest.yaml
+
+  # ------------------------------------------------------------------
+  # 5) Build: التحقق من أن صور Docker الأربعة قابلة للبناء، بدون رفعها
+  # ------------------------------------------------------------------
+  build-images:
+    needs: [lint, test-backend, test-video, validate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            context: ./backend
+          - name: frontend
+            context: ./frontend
+          - name: nginx
+            context: ./nginx
+          - name: video
+            context: ./video-service
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build image
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          push: false
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
