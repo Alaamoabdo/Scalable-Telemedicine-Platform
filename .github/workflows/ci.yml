@@ -1,12 +1,11 @@
 # =====================================================================
 #  CI checks (GitHub Actions)
 #
-#  lint ─┐
-#  test-backend ─┤
-#  test-video ───┼─► build-images (4 Docker images, no push)
-#  validate ─────┘
+#  lint · test-backend · test-video · validate   (بيشتغلوا بالتوازي)
 #
-#  - على push لـ main و Pull Request مستهدف لـ main: فحص واختبارات وبناء images للتحقق فقط
+#  الـ workflow التاني smoke.yml بيبني الـ 4 images بـ docker compose
+#  ويشغّلهم ويختبرهم end-to-end، فمفيش داعي نبنيهم هنا تاني.
+#  على push لـ main و Pull Request مستهدف لـ main (وممكن يدوي).
 # =====================================================================
 name: CI
 
@@ -122,35 +121,3 @@ jobs:
           ./kustomize build k8s/ > rendered.yaml
           ./kubeconform -strict -summary -kubernetes-version 1.31.0 rendered.yaml
           ./kubeconform -strict -summary -kubernetes-version 1.31.0 k8s/addons/metrics-server.yaml k8s/loadtest/loadtest.yaml
-
-  # ------------------------------------------------------------------
-  # 5) Build: التحقق من أن صور Docker الأربعة قابلة للبناء، بدون رفعها
-  # ------------------------------------------------------------------
-  build-images:
-    needs: [lint, test-backend, test-video, validate]
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: backend
-            context: ./backend
-          - name: frontend
-            context: ./frontend
-          - name: nginx
-            context: ./nginx
-          - name: video
-            context: ./video-service
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: docker/setup-buildx-action@v4
-
-      - name: Build image
-        uses: docker/build-push-action@v7
-        with:
-          context: ${{ matrix.context }}
-          push: false
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
