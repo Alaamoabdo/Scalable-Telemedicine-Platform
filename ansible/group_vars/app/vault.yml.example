@@ -1,0 +1,9 @@
+# انسخ الملف ده لـ vault.yml وشفّره:
+#   cp group_vars/app/vault.yml.example group_vars/app/vault.yml
+#   (عدّل القيم)  ثم:  ansible-vault encrypt group_vars/app/vault.yml
+#
+# vault_db_password لازم يطابق db_password في terraform.tfvars وDB_PASSWORD في .env
+# vault_secret_key:  openssl rand -hex 32   (حروف وأرقام بس)
+vault_db_password: "PUT_SAME_PASSWORD_AS_TERRAFORM"
+vault_secret_key: "PUT_OUTPUT_OF_openssl_rand_-hex_32"
+vault_grafana_password: "PUT_A_STRONG_PASSWORD"

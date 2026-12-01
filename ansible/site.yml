@@ -1,0 +1,34 @@
+---
+- name: Configure and deploy the telemedicine platform
+  hosts: app
+  become: true
+  pre_tasks:
+    - name: Check required variables exist
+      ansible.builtin.assert:
+        that:
+          - db_host is defined
+          - db_name is defined
+          - db_user is defined
+          - s3_bucket is defined
+          - aws_region is defined
+          - db_password is defined
+          - secret_key is defined
+          - grafana_password is defined
+        fail_msg: "ناقص متغيرات. اتأكد من inventory.ini (من Terraform) ومن group_vars/app/vault.yml"
+      tags: always
+
+    - name: Check secrets are in a safe format (they go into the DB URL and .env)
+      ansible.builtin.assert:
+        that:
+          - db_password is match('^[A-Za-z0-9_]{12,}$')
+          - secret_key is match('^[A-Za-z0-9_-]{32,}$')
+        fail_msg: "db_password: حروف/أرقام/_ فقط وأقل حاجة 12. secret_key: حروف/أرقام فقط وأقل حاجة 32 (openssl rand -hex 32)"
+      no_log: true
+      tags: always
+
+  roles:
+    - { role: common, tags: [common] }
+    - { role: docker, tags: [docker] }
+    - { role: database, tags: [database] }
+    - { role: app, tags: [app, deploy] }
+    - { role: backup, tags: [backup] }

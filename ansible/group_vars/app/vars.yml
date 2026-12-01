@@ -1,0 +1,16 @@
+# متغيرات غير سرية. (db_host, db_name, db_user, s3_bucket, aws_region جايين من inventory.ini اللي Terraform بيولّده)
+app_dir: /opt/telemedicine
+app_user: ubuntu
+db_port: 5432
+
+swap_size_mb: 2048          # الـ t3.micro رامه 1GB، السواب بيحمي وقت الـ docker build
+deploy_monitoring: true     # Prometheus + Grafana + cAdvisor (متاحين على 127.0.0.1 بس، ادخلهم بـ SSH tunnel)
+
+backup_hour: 2              # النسخة الاحتياطية اليومية الساعة 2 الفجر
+backup_retention_days: 14
+backup_run_now: true        # يعمل نسخة تجريبية أول ما يخلص النشر (بيتأكد إن S3 و IAM شغالين)
+
+# الأسرار بتيجي من vault.yml (مشفّر بـ ansible-vault)
+db_password: "{{ vault_db_password }}"
+secret_key: "{{ vault_secret_key }}"
+grafana_password: "{{ vault_grafana_password }}"
