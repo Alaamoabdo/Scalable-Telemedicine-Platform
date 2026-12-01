@@ -1,0 +1,4 @@
+.vault_pass
+*.retry
+# بيتولّد من Terraform (terraform apply) ومفيهوش أسرار، بس بيتغيّر مع كل بيئة
+inventory.ini

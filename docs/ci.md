@@ -8,7 +8,8 @@
   push / PR ─┬─ lint
              ├─ test-backend
              ├─ test-video
-             └─ validate
+             ├─ validate
+             └─ terraform
 ```
 
 | Job | بيعمل إيه |
@@ -17,6 +18,7 @@
 | `test-backend` | اختبارات الـ backend على PostgreSQL حقيقي |
 | `test-video` | اختبارات خدمة الفيديو وWebSocket |
 | `validate` | فحص الواجهة (JS syntax + ملفات مفقودة) + Docker Compose + Kubernetes manifests |
+| `terraform` | `terraform fmt -check` + `init -backend=false` + `validate` على فولدر `terraform/` (من غير AWS ومن غير apply) |
 
 ## 2) `smoke.yml` — تشغيل المشروع كله واختباره
 

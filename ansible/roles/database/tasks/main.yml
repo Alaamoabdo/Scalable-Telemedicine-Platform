@@ -1,0 +1,30 @@
+---
+# الداتابيز نفسها (RDS) بيعملها Terraform. هنا بنجهّز الـ client ونتأكد إن السيرفر يوصلها.
+- name: Install PostgreSQL client (pg_dump / psql)
+  ansible.builtin.apt:
+    name: postgresql-client-16
+    state: present
+
+- name: Wait for RDS to accept connections from this server
+  ansible.builtin.wait_for:
+    host: "{{ db_host }}"
+    port: "{{ db_port | int }}"
+    timeout: 180
+
+- name: Verify database credentials
+  ansible.builtin.command: >-
+    psql -h {{ db_host }} -p {{ db_port }} -U {{ db_user }} -d {{ db_name }}
+    -tAc "SELECT version()"
+  environment:
+    PGPASSWORD: "{{ db_password }}"
+    PGSSLMODE: require
+  register: pg_version
+  retries: 5
+  delay: 10
+  until: pg_version.rc == 0
+  changed_when: false
+  no_log: true
+
+- name: Show PostgreSQL version
+  ansible.builtin.debug:
+    msg: "{{ pg_version.stdout }}"

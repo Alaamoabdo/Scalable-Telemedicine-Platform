@@ -1,0 +1,70 @@
+---
+- name: Check if AWS CLI is installed
+  ansible.builtin.stat:
+    path: /usr/local/bin/aws
+  register: awscli
+
+- name: Install AWS CLI v2
+  when: not awscli.stat.exists
+  block:
+    - name: Download AWS CLI v2 installer
+      ansible.builtin.get_url:
+        url: "https://awscli.amazonaws.com/awscli-exe-linux-{{ 'aarch64' if ansible_architecture == 'aarch64' else 'x86_64' }}.zip"
+        dest: /tmp/awscliv2.zip
+        mode: "0644"
+
+    - name: Unpack installer
+      ansible.builtin.unarchive:
+        src: /tmp/awscliv2.zip
+        dest: /tmp
+        remote_src: true
+
+    - name: Run installer
+      ansible.builtin.command: /tmp/aws/install
+      args:
+        creates: /usr/local/bin/aws
+
+- name: Create config directory
+  ansible.builtin.file:
+    path: /etc/telemed
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Write backup settings (DB password, root only)
+  ansible.builtin.template:
+    src: backup.env.j2
+    dest: /etc/telemed/backup.env
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Install backup and restore scripts
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/usr/local/bin/{{ item }}"
+    owner: root
+    group: root
+    mode: "0750"
+  loop: [telemed-backup.sh, telemed-restore.sh]
+
+- name: Schedule daily database backup to S3
+  ansible.builtin.cron:
+    name: telemed-db-backup
+    user: root
+    minute: "0"
+    hour: "{{ backup_hour }}"
+    job: "/usr/local/bin/telemed-backup.sh >> /var/log/telemed-backup.log 2>&1"
+
+- name: Run a first backup to verify S3 access and IAM role
+  ansible.builtin.command: /usr/local/bin/telemed-backup.sh
+  register: first_backup
+  changed_when: true
+  when: backup_run_now | bool
+
+- name: Show backup output
+  ansible.builtin.debug:
+    var: first_backup.stdout_lines
+  when: first_backup is not skipped

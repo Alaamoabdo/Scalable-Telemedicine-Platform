@@ -2,6 +2,14 @@
 venv/
 __pycache__/
 *.pyc
+
+# Terraform (الـ lock file بيتـ commit، الـ state والـ tfvars لأ)
 *.tfstate
-*.tfstate.backup
+*.tfstate.*
 .terraform/
+terraform.tfvars
+*.auto.tfvars
+crash.log
+
+# بيتولّد من Terraform
+ansible/inventory.ini

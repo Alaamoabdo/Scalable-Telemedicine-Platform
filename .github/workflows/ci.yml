@@ -1,7 +1,7 @@
 # =====================================================================
 #  CI checks (GitHub Actions)
 #
-#  lint · test-backend · test-video · validate   (بيشتغلوا بالتوازي)
+#  lint · test-backend · test-video · validate · terraform   (بيشتغلوا بالتوازي)
 #
 #  الـ workflow التاني smoke.yml بيبني الـ 4 images بـ docker compose
 #  ويشغّلهم ويختبرهم end-to-end، فمفيش داعي نبنيهم هنا تاني.
@@ -121,3 +121,21 @@ jobs:
           ./kustomize build k8s/ > rendered.yaml
           ./kubeconform -strict -summary -kubernetes-version 1.31.0 rendered.yaml
           ./kubeconform -strict -summary -kubernetes-version 1.31.0 k8s/addons/metrics-server.yaml k8s/loadtest/loadtest.yaml
+
+  # ------------------------------------------------------------------
+  # 5) Terraform: فحص الشكل والصيغة (من غير AWS ومن غير apply)
+  # ------------------------------------------------------------------
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
