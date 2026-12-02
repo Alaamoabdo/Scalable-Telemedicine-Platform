@@ -1,0 +1,151 @@
+# =====================================================================
+#  CD: نشر على AWS (EC2) بـ Ansible
+#  بيشتغل لما CI و Smoke test الاتنين ينجحوا على main، أو يدوي من تبويب Actions.
+#  الـ SSH على الـ EC2 مقفول على IP بتاعك، فالـ workflow بيفتح 22 لـ IP الـ runner
+#  وقت النشر بس ويقفله بعدها (حتى لو النشر فشل).
+# =====================================================================
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: ["CI", "Smoke test"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+# نشر واحد في المرة، ومنلغيش نشر شغال في النص
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-central-1   # لازم يطابق aws_region في terraform
+
+jobs:
+  # ------------------------------------------------------------------
+  # بوابة: مننشرش غير لو CI و Smoke الاتنين نجحوا على نفس الـ commit
+  # ------------------------------------------------------------------
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ok: ${{ steps.check.outputs.ok }}
+      sha: ${{ steps.check.outputs.sha }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+              echo "ok=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "Manual deploy is allowed from main only"
+              echo "ok=false" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          echo "sha=$RUN_SHA" >> "$GITHUB_OUTPUT"
+          ok=true
+          for wf in ci.yml smoke.yml; do
+            c=$(gh api "repos/$REPO/actions/workflows/$wf/runs?head_sha=$RUN_SHA&event=push" \
+                  --jq '.workflow_runs[0].conclusion // "none"')
+            echo "$wf -> $c"
+            [ "$c" = "success" ] || ok=false
+          done
+          echo "ok=$ok" >> "$GITHUB_OUTPUT"
+
+  # ------------------------------------------------------------------
+  # النشر
+  # ------------------------------------------------------------------
+  deploy:
+    needs: gate
+    if: needs.gate.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production      # تقدر تضيف Required reviewers من Settings -> Environments
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      SG_ID: ${{ secrets.SG_ID }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+
+      - name: Install Ansible and rsync
+        run: |
+          pip install ansible
+          sudo apt-get update -qq && sudo apt-get install -y -qq rsync
+          ansible-galaxy collection install -r ansible/requirements.yml
+
+      - name: Setup SSH key
+        env:
+          SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+
+      - name: Open SSH (port 22) for this runner only
+        run: |
+          IP=$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')
+          echo "RUNNER_IP=$IP" >> "$GITHUB_ENV"
+          aws ec2 authorize-security-group-ingress \
+            --group-id "$SG_ID" --protocol tcp --port 22 --cidr "$IP/32"
+          sleep 10
+
+      - name: Create inventory
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          DB_HOST: ${{ secrets.DB_HOST }}
+          S3_BUCKET: ${{ secrets.S3_BUCKET }}
+        run: |
+          cat > ansible/inventory.ini <<INV
+          [app]
+          $EC2_HOST ansible_user=ubuntu ansible_ssh_private_key_file=$HOME/.ssh/id_ed25519
+
+          [app:vars]
+          db_host=$DB_HOST
+          db_name=telemedicine
+          db_user=telemed
+          s3_bucket=$S3_BUCKET
+          aws_region=$AWS_REGION
+          INV
+
+      - name: Deploy with Ansible
+        working-directory: ansible
+        env:
+          VAULT_PASS: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
+        run: |
+          printf '%s' "$VAULT_PASS" > .vault_pass
+          ansible-playbook site.yml --tags deploy --vault-password-file .vault_pass
+
+      - name: Verify from outside (public IP)
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+        run: |
+          curl -fsS --retry 10 --retry-delay 3 --retry-connrefused "http://$EC2_HOST/health"
+          echo
+          curl -fsS --retry 10 --retry-delay 3 --retry-connrefused "http://$EC2_HOST/video/health"
+          echo
+          curl -fsS -o /dev/null "http://$EC2_HOST/"
+          echo "deployed ${{ needs.gate.outputs.sha }}"
+
+      - name: Close SSH and remove secrets from the runner
+        if: always()
+        run: |
+          if [ -n "${RUNNER_IP:-}" ]; then
+            aws ec2 revoke-security-group-ingress \
+              --group-id "$SG_ID" --protocol tcp --port 22 --cidr "$RUNNER_IP/32" || true
+          fi
+          rm -f ~/.ssh/id_ed25519 ansible/.vault_pass ansible/inventory.ini
