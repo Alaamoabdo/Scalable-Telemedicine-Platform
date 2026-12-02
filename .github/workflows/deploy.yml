@@ -128,7 +128,7 @@ jobs:
           VAULT_PASS: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
         run: |
           printf '%s' "$VAULT_PASS" > .vault_pass
-         ansible-playbook site.yml --vault-password-file .vault_pass
+          ansible-playbook site.yml --vault-password-file .vault_pass
 
       - name: Verify from outside (public IP)
         env:
